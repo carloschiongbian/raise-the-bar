@@ -1,0 +1,225 @@
+<!-- Start of Selection -->
+<!DOCTYPE html>
+<html lang="en" class="h-full bg-zinc-950 text-zinc-100">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Raise the Bar</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+        },
+      },
+    };
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- React, ReactDOM, Babel Standalone for playground/vanilla use -->
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+
+<body class="h-full font-sans antialiased">
+  <div id="app" class="mx-auto flex h-full max-w-5xl flex-col gap-6 px-4 py-8">
+
+    <!-- Header -->
+    <header class="flex items-center justify-between">
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight text-white">Raise the Bar</h1>
+        <p class="mt-1 text-sm text-zinc-400">Chat-driven task manager powered by AI</p>
+      </div>
+      <div id="status-badge" class="rounded-full bg-zinc-800 px-3 py-1 text-xs text-zinc-400">Ready</div>
+    </header>
+
+    <!-- Main grid -->
+    <div class="grid flex-1 grid-cols-1 gap-6 overflow-hidden lg:grid-cols-5">
+
+      <!-- Chat panel -->
+      <section class="flex flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 lg:col-span-3">
+        <div class="border-b border-zinc-800 px-5 py-3">
+          <h2 class="text-sm font-semibold text-zinc-300">Chat</h2>
+        </div>
+        <div id="chat-messages" class="flex-1 space-y-3 overflow-y-auto p-5">
+          <p class="text-center text-xs text-zinc-600">Send a message to get started.</p>
+        </div>
+        <form id="chat-form" class="flex gap-2 border-t border-zinc-800 p-4">
+          <input id="chat-input" type="text" placeholder="e.g. Add a task to review the API docs" autocomplete="off"
+            class="flex-1 rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500" />
+          <button type="submit"
+            class="rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:opacity-40">
+            Send
+          </button>
+        </form>
+      </section>
+
+      <!-- Tasks panel -->
+      <section class="flex flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 lg:col-span-2">
+        <div class="border-b border-zinc-800 px-5 py-3">
+          <h2 class="text-sm font-semibold text-zinc-300">Tasks</h2>
+        </div>
+        <div id="task-list" class="flex-1 overflow-y-auto p-4">
+          <p class="text-center text-xs text-zinc-600">No tasks yet.</p>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const API = '';
+    const chatForm = document.getElementById('chat-form');
+    const chatInput = document.getElementById('chat-input');
+    const chatMessages = document.getElementById('chat-messages');
+    const taskList = document.getElementById('task-list');
+    const statusBadge = document.getElementById('status-badge');
+
+    let firstMessage = true;
+
+    chatForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = chatInput.value.trim();
+      if (!msg) return;
+
+      chatInput.value = '';
+      chatInput.disabled = true;
+      chatForm.querySelector('button').disabled = true;
+      statusBadge.textContent = 'Thinking…';
+      statusBadge.className = 'rounded-full bg-indigo-900/60 px-3 py-1 text-xs text-indigo-300 animate-pulse';
+
+      if (firstMessage) {
+        chatMessages.innerHTML = '';
+        firstMessage = false;
+      }
+
+      appendBubble('user', msg);
+
+      try {
+        const res = await fetch(`${API}/api/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: msg }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          appendBubble('system', data.error || `Error ${res.status}`);
+        } else {
+          renderResponse(data);
+        }
+      } catch (err) {
+        appendBubble('system', 'Could not reach the server.');
+      } finally {
+        chatInput.disabled = false;
+        chatForm.querySelector('button').disabled = false;
+        chatInput.focus();
+        statusBadge.textContent = 'Ready';
+        statusBadge.className = 'rounded-full bg-zinc-800 px-3 py-1 text-xs text-zinc-400';
+      }
+
+      await refreshTasks();
+    });
+
+    function renderResponse(data) {
+      const ir = data.interpreterResponse;
+
+      if (ir.clarification) {
+        appendBubble('assistant', ir.clarification);
+        return;
+      }
+
+      if (ir.actions.length === 0) {
+        appendBubble('assistant', 'No action needed.');
+        return;
+      }
+
+      const lines = data.appliedResults.map((r) => {
+        const icon = r.success ? '✓' : '✗';
+        const label = actionLabel(r.action);
+        return `${icon} ${label}`;
+      });
+
+      appendBubble('assistant', lines.join('\n'));
+    }
+
+    function actionLabel(a) {
+      switch (a.type) {
+        case 'create_task':
+          return `Created task: ${a.title}`;
+        case 'complete_task':
+          return `Completed task`;
+        case 'attach_detail':
+          return `Added detail to task`;
+        default:
+          return a.type;
+      }
+    }
+
+    function appendBubble(role, text) {
+      const wrapper = document.createElement('div');
+      wrapper.className = role === 'user' ? 'flex justify-end' : 'flex justify-start';
+
+      const bubble = document.createElement('div');
+      bubble.className = role === 'user'
+        ? 'max-w-[80%] rounded-2xl rounded-br-md bg-indigo-600 px-4 py-2.5 text-sm text-white whitespace-pre-wrap'
+        : role === 'assistant'
+          ? 'max-w-[80%] rounded-2xl rounded-bl-md bg-zinc-800 px-4 py-2.5 text-sm text-zinc-200 whitespace-pre-wrap'
+          : 'max-w-[80%] rounded-2xl bg-red-900/40 px-4 py-2.5 text-sm text-red-300 whitespace-pre-wrap';
+
+      bubble.textContent = text;
+      wrapper.appendChild(bubble);
+      chatMessages.appendChild(wrapper);
+      chatMessages.scrollTop = chatMessages.scrollHeight;
+    }
+
+    async function refreshTasks() {
+      try {
+        const res = await fetch(`${API}/api/tasks`);
+        const tasks = await res.json();
+        renderTasks(tasks);
+      } catch { }
+    }
+
+    function renderTasks(tasks) {
+      if (!tasks.length) {
+        taskList.innerHTML = '<p class="text-center text-xs text-zinc-600">No tasks yet.</p>';
+        return;
+      }
+
+      taskList.innerHTML = tasks
+        .map((t) => {
+          const details = (t.details || [])
+            .map((d) => `<li class="text-xs text-zinc-500 pl-1">— ${esc(d.content)}</li>`)
+            .join('');
+          const detailList = details ? `<ul class="mt-1 space-y-0.5">${details}</ul>` : '';
+
+          return `
+            <div class="group rounded-lg border border-zinc-800 bg-zinc-800/50 p-3 transition hover:border-zinc-700 ${t.completed ? 'opacity-50' : ''}">
+              <div class="flex items-start gap-2">
+                <span class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${t.completed ? 'border-emerald-600 bg-emerald-600/20 text-emerald-400' : 'border-zinc-600'}">
+                  ${t.completed ? '<svg class="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"/></svg>' : ''}
+                </span>
+                <div class="min-w-0 flex-1">
+                  <p class="text-sm font-medium ${t.completed ? 'line-through text-zinc-500' : 'text-zinc-200'}">${esc(t.title)}</p>
+                  ${detailList}
+                </div>
+              </div>
+            </div>`;
+        })
+        .join('');
+    }
+
+    function esc(s) {
+      const d = document.createElement('div');
+      d.textContent = s;
+      return d.innerHTML;
+    }
+
+    refreshTasks();
+  </script>
+</body>
+
+</html>
